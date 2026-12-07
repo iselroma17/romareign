@@ -168,6 +168,17 @@ details.bloque{background:none;border:0;box-shadow:none;-webkit-backdrop-filter:
 .pestanas button[aria-current=page]{background:linear-gradient(#a456d6,#5d2287);box-shadow:0 0 18px -3px #b266e8,inset 0 1px 0 #fff4}
 .toast{box-shadow:0 14px 30px #000a}
 
+/* Selección de varios servicios */
+.ayuda{margin:-6px 0 12px}
+.servicio .que{flex:1}
+.marca{width:22px;height:22px;flex:none;border-radius:50%;border:1.5px solid var(--lila);display:grid;place-items:center}
+.servicio[aria-pressed=true] .marca{background:var(--oro);border-color:var(--oro)}
+.servicio[aria-pressed=true] .marca::after{content:"";width:5px;height:10px;border:solid #000;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.total{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 4px 0}
+fieldset{border:0;margin-bottom:14px}legend{font-size:.92rem;color:var(--lila);margin-bottom:6px}
+.opcion{display:flex;align-items:center;gap:10px;margin:0;padding:6px 0;color:var(--marfil)}
+.opcion input{width:20px;height:20px;margin:0;flex:none;accent-color:var(--oro)}
+
 </style>
 </head>
 <body>
@@ -205,7 +216,9 @@ details.bloque{background:none;border:0;box-shadow:none;-webkit-backdrop-filter:
   <div class="col" id="reserva">
     <section class="paso" id="p-servicio">
       <header data-flor><h2>Elegí tu servicio</h2></header>
+      <p class="suave ayuda">Podés elegir más de uno.</p>
       <div id="servicios"></div>
+      <div id="total" class="total" aria-live="polite" hidden><span id="total-texto"></span><button type="button" class="boton mini" id="seguir">Elegir día</button></div>
     </section>
     <section class="paso" id="p-dia" hidden>
       <header data-flor><h2>Elegí el día</h2></header>
@@ -336,9 +349,23 @@ var Core = (function () {
     return d.length >= 8 && d.length <= 15 ? d : '';
   }
 
+  /* Varios servicios en un turno: se suman tiempos y precios. Si falta algún precio, queda a consultar. */
+  function combinar(lista) {
+    var falta = lista.some(function (x) { return !x.precio; });
+    var suma = lista.reduce(function (a, x) { return a + x.precio; }, 0);
+    return {
+      nombre: lista.map(function (x) { return x.nombre; }).join(' + '),
+      minutos: lista.reduce(function (a, x) { return a + x.minutos; }, 0),
+      precio: falta ? 0 : suma, parcial: falta ? suma : 0
+    };
+  }
+
   function crearTurno(db, p, ahora, id, esDuena) {
-    var s = db.config.servicios.filter(function (x) { return x.id === p.servicio; })[0];
-    if (!s) error('Ese servicio ya no está disponible. Volvé a elegir.');
+    var pedidos = [].concat(p.servicios || p.servicio || []);
+    var elegidos = db.config.servicios.filter(function (x) { return pedidos.indexOf(x.id) >= 0; });
+    var unicos = pedidos.filter(function (id, i) { return pedidos.indexOf(id) === i; });
+    if (!elegidos.length || elegidos.length !== unicos.length) error('Ese servicio ya no está disponible. Volvé a elegir.');
+    var s = combinar(elegidos);
     var fecha = String(p.fecha), hora = String(p.hora);
     if (!esFecha(fecha) || !esHora(hora)) error('Revisá el día y la hora.');
     var nombre = texto(p.nombre, 60);
@@ -418,7 +445,7 @@ var Core = (function () {
     return { data: { config: db.config, turnos: db.turnos, ahora: ahora }, cambio: true };
   }
 
-  return { dbVacia: dbVacia, configInicial: configInicial, ejecutar: ejecutar, libres: libres, sumarDias: sumarDias, diaSemana: diaSemana, VENTANA: VENTANA_DIAS };
+  return { dbVacia: dbVacia, configInicial: configInicial, ejecutar: ejecutar, libres: libres, combinar: combinar, sumarDias: sumarDias, diaSemana: diaSemana, VENTANA: VENTANA_DIAS };
 })();
 
 (function () {
@@ -497,14 +524,22 @@ function moverMes(mes, d) { var p = mes.split('-'); var x = new Date(Date.UTC(+p
 /* ---------- Reservas ---------- */
 var pub = null, sel = {};
 
-function servicioSel() { return pub.config.servicios.find(function (s) { return s.id === sel.servicio; }); }
+function elegidos() { return pub.config.servicios.filter(function (s) { return (sel.servicios || []).indexOf(s.id) >= 0; }); }
+function servicioSel() { var l = elegidos(); return l.length ? Core.combinar(l) : null; }
+function textoPrecio(s) { return s.precio ? plata(s.precio) : s.parcial ? plata(s.parcial) + ' + a consultar' : 'a consultar'; }
 function libresDe(f) { return Core.libres(pub.config, pub.ocupados, f, servicioSel().minutos, pub.ahora); }
 
 function pintarReserva() {
+  sel.servicios = elegidos().map(function (x) { return x.id; });
   var s = servicioSel();
   $('#servicios').innerHTML = pub.config.servicios.map(function (x) {
-    return '<button type="button" class="servicio" data-servicio="' + esc(x.id) + '" aria-pressed="' + (x.id === sel.servicio) + '"><span><b>' + esc(x.nombre) + '</b><span class="suave chico">' + duracion(x.minutos) + '</span></span><span class="precio">' + (x.precio ? plata(x.precio) : 'a consultar') + '</span></button>';
+    return '<button type="button" class="servicio" data-servicio="' + esc(x.id) + '" aria-pressed="' + (sel.servicios.indexOf(x.id) >= 0) + '"><span class="marca" aria-hidden="true"></span><span class="que"><b>' + esc(x.nombre) + '</b><span class="suave chico">' + duracion(x.minutos) + '</span></span><span class="precio">' + (x.precio ? plata(x.precio) : 'a consultar') + '</span></button>';
   }).join('');
+  $('#total').hidden = !s;
+  if (s) $('#total-texto').innerHTML = '<b>' + duracion(s.minutos) + '</b> en total, ' + textoPrecio(s);
+  if (s && sel.fecha && !libresDe(sel.fecha).length) sel.fecha = sel.hora = null;
+  if (s && sel.fecha && libresDe(sel.fecha).indexOf(sel.hora) < 0) sel.hora = null;
+  if (!s) sel.fecha = sel.hora = null;
   $('#p-servicio').classList.toggle('listo', !!s);
   $('#p-dia').hidden = !s;
   $('#p-hora').hidden = !(s && sel.fecha);
@@ -521,7 +556,7 @@ function pintarReserva() {
     $('#dia-elegido').textContent = mayus(fechaLarga(sel.fecha));
     $('#horas').innerHTML = libresDe(sel.fecha).map(function (h) { return '<button type="button" class="hora" data-hora="' + h + '" aria-pressed="' + (h === sel.hora) + '">' + h + '</button>'; }).join('');
   }
-  if (sel.hora) $('#resumen').innerHTML = esc(s.nombre) + '<br><b>' + mayus(fechaLarga(sel.fecha)) + ' a las ' + sel.hora + '</b>' + (s.precio ? '<br>' + plata(s.precio) : '');
+  if (sel.hora) $('#resumen').innerHTML = esc(s.nombre) + '<br><b>' + mayus(fechaLarga(sel.fecha)) + ' a las ' + sel.hora + '</b>' + '<br>' + duracion(s.minutos) + ', ' + textoPrecio(s);
 }
 function irA(id) { var e = $(id); if (!e.hidden) e.scrollIntoView({ block: 'nearest' }); }
 
@@ -539,7 +574,13 @@ function cargarPublico() {
 $('#reserva').addEventListener('click', function (ev) {
   var b = ev.target.closest('button'); if (!b || b.type === 'submit') return;
   if (b.hasAttribute('data-reintentar')) return cargarPublico();
-  if (b.dataset.servicio) { sel.servicio = b.dataset.servicio; if (sel.fecha && !libresDe(sel.fecha).length) sel.fecha = null; if (sel.fecha && libresDe(sel.fecha).indexOf(sel.hora) < 0) sel.hora = null; pintarReserva(); irA('#p-dia'); }
+  if (b.dataset.servicio) {
+    var i = sel.servicios.indexOf(b.dataset.servicio);
+    if (i >= 0) sel.servicios.splice(i, 1); else sel.servicios.push(b.dataset.servicio);
+    pintarReserva();
+    $('[data-servicio="' + b.dataset.servicio + '"]').focus({ preventScroll: true });
+  }
+  else if (b.id === 'seguir') { $('#p-dia').scrollIntoView(); }
   else if (b.dataset.mes) { sel.mes = moverMes(sel.mes, +b.dataset.mes); pintarReserva(); }
   else if (b.dataset.fecha) { sel.fecha = b.dataset.fecha; sel.hora = null; pintarReserva(); irA('#p-hora'); }
   else if (b.dataset.hora) { sel.hora = b.dataset.hora; pintarReserva(); irA('#p-datos'); }
@@ -550,7 +591,7 @@ $('#form-reserva').addEventListener('submit', function (ev) {
   var f = ev.target, boton = f.querySelector('[type=submit]');
   $('#error-reserva').hidden = true; boton.disabled = true;
   var tel = f.telefono.value.replace(/\D/g, '');
-  var datos = { servicio: sel.servicio, fecha: sel.fecha, hora: sel.hora, nombre: f.nombre.value, telefono: tel, nota: f.nota.value, web: f.web.value };
+  var datos = { servicios: sel.servicios, fecha: sel.fecha, hora: sel.hora, nombre: f.nombre.value, telefono: tel, nota: f.nota.value, web: f.web.value };
   var promesa = tel.length < 10 ? Promise.reject(new Error('Revisá el WhatsApp: va con código de área, por ejemplo 11 2345 6789.')) : api('reservar', datos);
   promesa.then(function (t) {
     $('#reserva').hidden = true; $('#exito').hidden = false;
@@ -616,7 +657,7 @@ function vistaAgenda() {
   h += '<section class="bloque" id="detalle"><h2>' + mayus(fechaLarga(diaAdm)) + '</h2><p class="suave">' + (bloq ? 'Día cerrado: nadie puede reservar.' : libresHoy.length ? 'Horarios libres: ' + libresHoy.join(', ') : 'No quedan horarios libres.') + '</p>';
   h += lista.map(tarjeta).join('') || '<p class="bloque">Todavía no hay turnos este día.</p>';
   h += '<div class="acciones"><button class="boton mini linea" data-bloquear>' + (bloq ? 'Volver a abrir el día' : 'Cerrar este día') + '</button></div>';
-  h += '<details class="bloque"><summary>Anotar un turno a mano</summary><form id="f-agregar" class="caja"><label>Nombre<input name="nombre" required maxlength="60"></label><label>WhatsApp (opcional)<input name="telefono" inputmode="tel"></label><label>Servicio<select name="servicio">' + adm.config.servicios.map(function (s) { return '<option value="' + esc(s.id) + '">' + esc(s.nombre) + '</option>'; }).join('') + '</select></label><label>Hora<input type="time" name="hora" required value="' + (libresHoy[0] || '10:00') + '"></label><button class="boton ancho">Anotar turno</button></form></details></section>';
+  h += '<details class="bloque"><summary>Anotar un turno a mano</summary><form id="f-agregar" class="caja"><label>Nombre<input name="nombre" required maxlength="60"></label><label>WhatsApp (opcional)<input name="telefono" inputmode="tel"></label><fieldset><legend>Servicios</legend>' + adm.config.servicios.map(function (s) { return '<label class="opcion"><input type="checkbox" name="servicios" value="' + esc(s.id) + '">' + esc(s.nombre) + '</label>'; }).join('') + '</fieldset><label>Hora<input type="time" name="hora" required value="' + (libresHoy[0] || '10:00') + '"></label><button class="boton ancho">Anotar turno</button></form></details></section>';
   return h;
 }
 
@@ -703,7 +744,8 @@ $('#panel').addEventListener('input', function (ev) {
 $('#panel').addEventListener('submit', function (ev) {
   ev.preventDefault();
   var f = ev.target;
-  if (f.id === 'f-agregar') mandar('agregar', { nombre: f.nombre.value, telefono: f.telefono.value, servicio: f.servicio.value, hora: f.hora.value, fecha: diaAdm }, 'Turno anotado');
+  if (f.id === 'f-agregar' && !f.querySelector('[name=servicios]:checked')) return toast('Marcá al menos un servicio.');
+  if (f.id === 'f-agregar') mandar('agregar', { nombre: f.nombre.value, telefono: f.telefono.value, servicios: Array.prototype.map.call(f.querySelectorAll('[name=servicios]:checked'), function (c) { return c.value; }), hora: f.hora.value, fecha: diaAdm }, 'Turno anotado');
   if (f.id === 'f-ajustes') {
     var horarios = {}, malas = [];
     f.querySelectorAll('.h-dia').forEach(function (i) {
