@@ -663,7 +663,7 @@ function vistaAgenda() {
 
 function vistaClientas() {
   var mapa = {};
-  adm.turnos.slice().sort(function (a, b) { return a.fecha < b.fecha ? -1 : 1; }).forEach(function (t) {
+  adm.turnos.filter(function (t) { return t.estado !== 'cancelado'; }).sort(function (a, b) { return a.fecha < b.fecha ? -1 : 1; }).forEach(function (t) {
     var k = t.telefono || t.nombre.toLowerCase();
     var c = mapa[k] || (mapa[k] = { nombre: t.nombre, tel: t.telefono, visitas: 0, faltas: 0, ultima: '' });
     c.nombre = t.nombre;
